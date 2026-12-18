@@ -1,0 +1,622 @@
+---
+title: |
+ Team Project Final Report
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    theme: united
+    highlight: tango
+---
+**Course:** ALY6015 Intermediate Analytics  
+**Instructor:** Vladimir Shapiro  
+**Project:** FIFA World Cup Match Outcomes and Scoring Patterns  
+**Phase:** Final Report  
+**Team Members:** Yi Zhang, Yifei Huang, Qingxi Liu 
+
+<br>
+
+# 1. Introduction
+
+The FIFA World Cup is one of the most widely viewed sporting events in the world, attracting millions of spectators and generating significant economic and social impact. As sports analytics continues to grow, data-driven approaches are increasingly being used to understand team performance, match outcomes, scoring behavior, and audience engagement (James et al., 2021).
+
+This project analyzes historical FIFA World Cup datasets containing information about matches, players, tournament stages, goals scored, and match attendance. The purpose of the analysis is to identify patterns associated with match outcomes and scoring behavior using statistical and predictive analytics techniques in R.
+
+This project focuses on three business questions related to FIFA World Cup match outcomes and scoring patterns. Each question is designed to support sports analysts, broadcasters, and tournament stakeholders by using predictive modeling and statistical testing.
+
+```{r include=FALSE}
+library(tidyverse)
+library(glmnet)
+library(nnet)
+library(caret)
+library(corrplot)
+library(knitr)
+```
+
+
+```{r business-questions-table, echo=FALSE}
+bq_table <- data.frame(
+  Business_Question = c(
+    "What in-match and contextual factors help predict the final outcome of a FIFA World Cup match",
+    "What factors help predict the scoring intensity of a FIFA World Cup match?",
+    "How does the proportion of high-scoring matches differ across FIFA World Cup tournament stages?"
+  ),
+  Audience = c(
+    "Sports analysts, broadcasters, and media outlets",
+    "Sports analysts, broadcasters, and tournament commentators",
+    "FIFA, national federations, broadcasters, ESPN, and sports media outlets"
+  ),
+  Method = c(
+    "Multinomial Logistic Regression",
+    "Ridge Regression and LASSO Regression",
+    "Chi-square Test of Independence"
+  )
+)
+
+kable(bq_table, caption = "Business Questions, Audience, and Methods")
+```
+
+### Business Value of the Research Questions
+
+These business questions are designed to support practical sports analytics use cases. For broadcasters and sports media, predicting match outcomes and scoring intensity can improve halftime commentary, post-match analysis, highlight selection, and audience expectations. For FIFA and tournament analysts, understanding how scoring behavior changes across tournament stages can help explain competitive patterns and create stronger tournament narratives. Therefore, the value of this project is not only in building predictive models, but also in turning historical World Cup data into insights that are useful for media reporting, fan engagement, and tournament analysis.
+
+To address these questions, multiple statistical methods are applied, including exploratory data analysis (EDA), multinomial logistic regression, Ridge and LASSO regression, and chi-square hypothesis testing. Each method is connected to a specific business question so that the analysis produces practical insights rather than only descriptive statistics. Visualization techniques are also used to better communicate scoring patterns and model results.
+
+The findings from this analysis may help explain match outcome patterns, scoring behavior, and tournament-stage differences within FIFA World Cup history. In addition, the project demonstrates how statistical modeling and machine learning methods can be applied to real-world sports analytics problems.
+
+<br>
+
+# 2. Dataset Description
+
+The analysis uses publicly available FIFA World Cup datasets, including WorldCupMatches, WorldCups, and WorldCupPlayers (Fenn, 2022). The main dataset used in this project is WorldCupMatches, which contains match-level information such as teams, goals scored, attendance, year, match stage, and win conditions.
+
+The other two datasets provide supplementary tournament-level and player-level information when needed. Since the main research questions focus on match outcomes and scoring patterns, the WorldCupMatches dataset is the primary dataset for the analysis
+
+```{r data-import, message=FALSE, warning=FALSE}
+matches <- read.csv("WorldCupMatches.csv")
+players <- read.csv("WorldCupPlayers.csv")
+cups <- read.csv("WorldCups.csv")
+
+dim(matches)
+names(matches)
+```
+
+The initial review shows that the WorldCupMatches dataset includes both numerical variables, such as goals and attendance, and categorical variables, such as team names and match stages. These variables provide the basis for later data cleaning, hypothesis testing, and predictive modeling.
+
+<br>
+
+# 3. Data Cleaning and Preparation
+
+Before the analysis, the dataset was cleaned to make sure the variables were suitable for statistical analysis and modeling. Incomplete observations were removed from key variables such as goals, attendance, year, and tournament stage.
+
+Several new variables were created for later analysis. Result was used to classify each match as Home Win, Away Win, or Draw. TotalGoals was created to measure the total number of goals in each match. HighScoring was created to identify whether a match had more than four total goals.
+
+```{r data-cleaning}
+matches_clean <- matches %>%
+  filter(!is.na(Home.Team.Goals),
+         !is.na(Away.Team.Goals),
+         !is.na(Half.time.Home.Goals),
+         !is.na(Half.time.Away.Goals),
+         !is.na(Attendance),
+         !is.na(Year),
+         !is.na(Stage)) %>%
+  mutate(
+    TotalGoals = Home.Team.Goals + Away.Team.Goals,
+    HalfTimeTotalGoals = Half.time.Home.Goals + Half.time.Away.Goals,
+    HalfTimeGoalDiff = Half.time.Home.Goals - Half.time.Away.Goals,
+
+    Result = case_when(
+      Home.Team.Goals > Away.Team.Goals ~ "Home Win",
+      Home.Team.Goals < Away.Team.Goals ~ "Away Win",
+      TRUE ~ "Draw"
+    ),
+
+    HighScoring = ifelse(TotalGoals > 4, "Yes", "No"),
+
+    Result = as.factor(Result),
+    HighScoring = as.factor(HighScoring),
+    Stage = as.factor(Stage)
+  )
+```
+
+```{r}
+table(matches_clean$Result)
+table(matches_clean$HighScoring)
+```
+
+After cleaning, the dataset includes engineered variables such as Result, TotalGoals, HighScoring, HalfTimeTotalGoals, and HalfTimeGoalDiff. These variables help support the later hypothesis testing and predictive modeling tasks.
+
+### 3.1 Exploratory Data Analysis (EDA)
+
+Exploratory Data Analysis (EDA) was conducted to better understand the distributions, trends, and relationships among variables in the FIFA World Cup datasets.
+
+Several visualization techniques were used to identify scoring patterns, attendance trends, and relationships between tournament stages and match outcomes. Each visualization is interpreted to better understand how match characteristics vary across FIFA World Cup competitions.
+
+### 3.2 Distribution of Total Goals
+
+The following histogram visualizes the distribution of total goals scored across FIFA World Cup matches. This analysis helps identify whether most matches tend to be low-scoring or high-scoring.
+
+```{r goals-distribution, fig.cap="Figure 1. Distribution of total goals scored per FIFA World Cup match."}
+ggplot(matches_clean, aes(x = TotalGoals)) +
+  geom_histogram(binwidth = 1) +
+  labs(
+    title = "Distribution of Total Goals per Match",
+    x = "Total Goals",
+    y = "Frequency"
+  )
+```
+
+The histogram shows that most FIFA World Cup matches involve relatively low scoring totals, with the majority of matches containing between 1 and 4 total goals. High-scoring matches appear less frequently, indicating that extreme scoring outcomes are relatively uncommon in World Cup competitions.
+
+### 3.3 Match Attendance Distribution
+
+The following histogram examines the distribution of match attendance across FIFA World Cup matches. Understanding attendance patterns may provide insight into audience engagement and tournament popularity.
+
+```{r attendance-distribution, fig.cap="Figure 2. Distribution of FIFA World Cup match attendance."}
+ggplot(matches_clean, aes(x = Attendance)) +
+  geom_histogram(bins = 30) +
+  labs(
+    title = "Distribution of Match Attendance",
+    x = "Attendance",
+    y = "Frequency"
+  )
+```
+
+The attendance distribution indicates substantial variation in audience size across matches. Some matches attracted significantly larger audiences, likely corresponding to later tournament stages, host nation participation, or highly competitive teams. The distribution also suggests that attendance is not evenly distributed across all matches.
+
+### 3.4 Total Goals by Tournament Stage
+
+The following boxplot compares total goals scored across different tournament stages. This visualization helps identify whether scoring behavior changes depending on the stage of the competition.
+
+```{r goals-stage, fig.cap="Figure 3. Total goals scored across FIFA World Cup tournament stages."}
+ggplot(matches_clean, aes(x = Stage, y = TotalGoals)) +
+  geom_boxplot() +
+  coord_flip() +
+  labs(
+    title = "Total Goals by Tournament Stage",
+    x = "Tournament Stage",
+    y = "Total Goals"
+  )
+```
+
+The boxplot suggests that scoring behavior varies across tournament stages. Certain stages appear to have higher variability in total goals scored, which may indicate differences in competitive intensity, defensive strategies, or match pressure throughout the tournament.
+
+### 3.5 Correlation Analysis
+
+The following correlation analysis examines relationships among the numerical variables included in the dataset. Correlation analysis helps identify potential linear relationships between variables before predictive modeling is conducted.
+
+```{r correlation-analysis, fig.cap="Figure 4. Correlation matrix of selected numerical variables."}
+numeric_vars <- matches_clean %>%
+  select(Half.time.Home.Goals, Half.time.Away.Goals, HalfTimeTotalGoals,
+         TotalGoals, Attendance, Year)
+
+cor_matrix <- cor(numeric_vars)
+
+corrplot(cor_matrix, method = "color")
+```
+
+The correlation analysis provides insight into relationships among numerical variables. Half-time scoring variables are expected to have a positive relationship with final total goals because they capture the scoring pace already observed during the match. Attendance and year provide additional match-level context, but they are expected to have weaker direct relationships with scoring than the half-time goal variables.
+
+<br>
+
+# 4. Business Question 1 - What in-match and contextual factors help predict the final outcome of a FIFA World Cup match
+
+### 4.1 Multinomial Logistic Regression Analysis
+
+To investigate how in-match information can support sports analysts and broadcasters, a multinomial logistic regression model was developed. The response variable was `Result`, which contains three categories:
+
+- Home Win
+- Draw
+- Away Win
+
+The predictor variables included:
+
+- Half-time home goals
+- Half-time away goals
+- Match attendance
+- Tournament year
+
+Multinomial logistic regression was selected because the outcome variable contains more than two categories. This modeling approach estimates the probability of each match outcome category based on selected match-level and half-time information. Final home and away goals are not used as predictors in this model because they directly determine the match result.
+
+### 4.2 Model Development
+
+The following code develops a multinomial logistic regression model using the `nnet` package in R. The model evaluates how half-time scoring information, attendance, and tournament year contribute to predicting FIFA World Cup match outcomes.
+
+```{r multinomial-model}
+library(nnet)
+
+multi_model <- multinom(
+  Result ~ Half.time.Home.Goals +
+    Half.time.Away.Goals +
+    Attendance +
+    Year,
+  data = matches_clean
+)
+
+summary(multi_model)
+```
+
+The model output provides coefficient estimates for each predictor variable across the different match outcome categories. These coefficients help explain how half-time scoring information and match context affect the probability of home wins, draws, and away wins.
+
+### 4.3 Model Interpretation
+
+The multinomial logistic regression model shows that half-time scoring information is the most useful group of predictors for classifying match outcomes. Half-time home goals and half-time away goals are directly related to whether the match is more likely to end as a home win, draw, or away win. This means that the model is more useful for in-match or half-time analysis than for pre-match prediction.
+
+The p-values suggest that half-time scoring variables are statistically important predictors in the model. Attendance has a weaker and less consistent effect, especially for predicting home wins. Tournament year also appears in the model, but it should be interpreted cautiously because it may capture historical changes in World Cup structure, style of play, or data patterns rather than a direct causal effect.
+
+Overall, the model answers the business question by showing that match outcome categories can be predicted mainly through half-time scoring conditions, while contextual variables such as attendance and year provide limited additional information.
+
+```{r multinomial-significance}
+z_values <- summary(multi_model)$coefficients /
+  summary(multi_model)$standard.errors
+
+p_values <- 2 * (1 - pnorm(abs(z_values)))
+
+p_values
+```
+
+The p-values indicate the statistical significance of the predictor variables included in the model. The results suggest that half-time scoring variables are important for classifying final match outcomes. In particular, stronger half-time performance by one team is expected to increase the probability that the same team finishes with a favorable result.
+
+Attendance and tournament year provide useful context, but they are expected to have weaker predictive effects compared with half-time scoring information. This makes the model most useful for in-match or half-time analysis rather than pre-match prediction.
+
+### 4.4 Prediction Accuracy
+
+The predictive performance of the multinomial logistic regression model was evaluated using a confusion matrix generated with the caret package in R (Kuhn, 2008).
+
+```{r confusion-matrix}
+predictions <- predict(multi_model, matches_clean)
+
+confusionMatrix(predictions, matches_clean$Result)
+```
+
+The confusion matrix shows that the multinomial logistic regression model achieved an overall accuracy of 66.71%. This is higher than the no-information rate of 57.18%, meaning the model performs better than simply predicting the most common outcome category.
+
+The model predicts home wins most successfully, with a sensitivity of 85.39%. This suggests that when the home team is likely to win, the model often identifies that outcome correctly. The model performs moderately for away wins, with a sensitivity of 57.47%. However, draws are much harder to predict, with a sensitivity of only 27.37%. This is reasonable because draws are often less clearly separated by half-time scoring patterns.
+
+Therefore, the model provides useful predictive value for sports analysts and broadcasters, especially when discussing likely home-win or away-win outcomes during halftime. However, it is less reliable for identifying draws, so draw predictions should be interpreted with caution.
+
+### 4.5 Visualization of Match Outcomes
+
+The following visualization displays the frequency distribution of match outcomes across the FIFA World Cup dataset.
+
+```{r result-plot, fig.cap="Figure 5. Distribution of FIFA World Cup match outcomes."}
+ggplot(matches_clean, aes(x = Result)) +
+  geom_bar() +
+  labs(
+    title = "Distribution of Match Outcomes",
+    x = "Match Result",
+    y = "Count"
+  )
+```
+
+This figure provides background context for the classification problem. Home wins are the most common outcome in the dataset, followed by draws and away wins. This class imbalance helps explain why the model predicts home wins more accurately than draws. Because draws occur less frequently and are harder to distinguish from wins based on half-time features, the model has lower sensitivity for the draw category.
+
+In summary, Business Question 1 is answered by showing that half-time scoring features can be used to classify FIFA World Cup match outcomes into home win, draw, and away win categories. The model performs better than the baseline prediction and is especially strong at identifying home wins. However, draws remain difficult to classify. For broadcasters and sports analysts, the model is most useful for halftime discussion and in-match outcome analysis rather than pre-match prediction.
+
+<br>
+
+# 5. Business Question 2 - What factors help predict the scoring intensity of a FIFA World Cup match?
+
+### 5.1 Ridge and LASSO Regression Analysis
+
+To further investigate scoring behavior in FIFA World Cup matches, Ridge and LASSO regression models were used to predict the total number of goals scored in a match. In this analysis, total goals are not used to predict the exact final score, such as whether a match ends 2–1 or 1–2. Instead, total goals are used as an indicator of scoring intensity. A match with more total goals usually reflects a more open, attacking, and exciting game.
+
+This question is useful because scoring intensity matters to broadcasters, sports media, and tournament analysts. High-scoring matches often create stronger audience engagement, more highlights, and more post-match discussion. By identifying which factors are related to higher total goals, the analysis can help explain what kinds of matches are more likely to produce exciting scoring patterns.
+
+The response variable for this analysis was:
+
+- `TotalGoals`
+
+The predictor variables included:
+
+- Attendance
+- Tournament year
+- Tournament stage
+- Half-time home goals
+- Half-time away goals
+
+Final home goals and final away goals were not included as predictors because `TotalGoals` is calculated directly from them. Including those variables would make the model artificially accurate and would not represent a meaningful prediction problem.
+
+Regularization methods such as Ridge and LASSO regression were selected because they help reduce overfitting and improve model stability in predictive modeling applications (Friedman et al., 2010). These methods are commonly used in statistical learning to improve predictive accuracy and handle correlations among predictor variables.
+
+### 5.2 Preparing Data for Modeling
+
+The following code prepares the predictor matrix and response variable required for Ridge and LASSO regression modeling. The `model.matrix()` function converts predictor variables into a numerical matrix format compatible with the `glmnet` package.
+
+```{r ridge-lasso-prep}
+x <- model.matrix(
+  TotalGoals ~ Attendance +
+    Year +
+    Stage +
+    Half.time.Home.Goals +
+    Half.time.Away.Goals,
+  data = matches_clean
+)[,-1]
+
+y <- matches_clean$TotalGoals
+```
+
+The resulting predictor matrix contains only match context and half-time information, while the response variable stores the final total number of goals scored in each match. This avoids using the final-score components as predictors of the final-score total.
+
+### 5.3 Ridge Regression Model
+
+Ridge regression applies a penalty to large coefficient values while keeping all variables in the model. This approach helps reduce overfitting and improve model stability when predictors may be correlated.
+
+The following code develops a Ridge regression model using cross-validation to determine the optimal penalty parameter.
+
+```{r ridge-model, fig.cap="Figure 6. Cross-validation plot for the Ridge regression model."}
+set.seed(123)
+
+ridge_model <- cv.glmnet(
+  x,
+  y,
+  alpha = 0
+)
+
+plot(ridge_model)
+```
+
+The Ridge regression plot illustrates how model performance changes as the penalty parameter increases. Cross-validation is used to identify the lambda value that minimizes prediction error.
+
+The optimal lambda value selected through cross-validation was:
+
+```{r ridge-lambda}
+ridge_model$lambda.min
+```
+
+The lambda value represents the strength of the penalty applied to the regression coefficients. Lower lambda values apply weaker penalties, while higher values produce stronger regularization effects.
+
+### 5.4 Ridge Regression Prediction Performance
+
+The following code generates predictions from the Ridge regression model and calculates the Root Mean Squared Error (RMSE), which measures prediction accuracy.
+
+```{r ridge-prediction}
+ridge_pred <- predict(
+  ridge_model,
+  s = ridge_model$lambda.min,
+  newx = x
+)
+
+ridge_rmse <- sqrt(mean((y - ridge_pred)^2))
+
+ridge_rmse
+```
+
+The Ridge regression model produced a relatively low RMSE value, suggesting that the model performs reasonably well in predicting total goals scored in FIFA World Cup matches.
+
+### 5.5 LASSO Regression Model
+
+LASSO regression performs variable selection by shrinking some coefficients to zero, helping identify the most important predictors (Tibshirani, 1996).
+
+The following code develops a LASSO regression model using cross-validation to identify the optimal lambda value.
+
+```{r lasso-model, fig.cap="Figure 7. Cross-validation plot for the LASSO regression model."}
+lasso_model <- cv.glmnet(
+  x,
+  y,
+  alpha = 1
+)
+
+plot(lasso_model)
+```
+
+The LASSO regression plot demonstrates how variables are penalized and potentially removed from the model as lambda increases. This process helps simplify the model while maintaining predictive performance.
+
+The optimal lambda value selected by cross-validation was:
+
+```{r lasso-lambda}
+lasso_model$lambda.min
+```
+
+The selected lambda value determines the strength of coefficient shrinkage and influences which variables remain important within the final model.
+
+### 5.6 LASSO Prediction Performance
+
+The following code generates predictions from the LASSO regression model and calculates the corresponding RMSE value.
+
+```{r lasso-prediction}
+lasso_pred <- predict(
+  lasso_model,
+  s = lasso_model$lambda.min,
+  newx = x
+)
+
+lasso_rmse <- sqrt(mean((y - lasso_pred)^2))
+
+lasso_rmse
+```
+
+The LASSO regression model also produced a relatively low RMSE value, indicating reasonable predictive performance for modeling FIFA World Cup scoring behavior.
+
+### 5.7 Model Comparison
+
+The following table compares the predictive performance of the Ridge and LASSO regression models using RMSE values.
+
+```{r model-comparison}
+comparison <- data.frame(
+  Model = c("Ridge Regression", "LASSO Regression"),
+  RMSE = c(ridge_rmse, lasso_rmse)
+)
+
+best_model <- comparison$Model[which.min(comparison$RMSE)]
+
+comparison
+```
+
+The Table presents the RMSE comparison between the Ridge and LASSO regression models.
+
+The RMSE comparison shows that Ridge regression performed slightly better than LASSO regression because it had the lower RMSE value. However, the difference between the two models is very small, suggesting that both models provide similar predictive performance.
+
+Although Ridge produced the slightly better prediction result, LASSO is still useful because it performs variable selection by shrinking less important predictors to zero. Therefore, Ridge is treated as the better predictive model in this analysis, while LASSO is used to help identify which factors contribute most to predicting total goals.
+
+### 5.8 Key Predictors of Total Goals
+
+```{r}
+# Extract non-zero LASSO coefficients
+lasso_coef <- coef(lasso_model, s = lasso_model$lambda.min)
+
+lasso_coef_table <- data.frame(
+  Predictor = rownames(as.matrix(lasso_coef)),
+  Coefficient = as.numeric(lasso_coef)
+)
+
+# Keep non-zero predictors only, excluding intercept
+lasso_coef_table <- lasso_coef_table[
+  lasso_coef_table$Predictor != "(Intercept)" & 
+    abs(lasso_coef_table$Coefficient) > 0.000001,
+]
+
+# Sort by absolute coefficient size
+lasso_coef_table <- lasso_coef_table[
+  order(abs(lasso_coef_table$Coefficient), decreasing = TRUE),
+]
+
+kable(lasso_coef_table, caption = "Important Predictors Selected by LASSO")
+```
+
+The LASSO coefficient table helps answer Business Question 2 by identifying which predictors remain useful after regularization. Predictors with non-zero coefficients are considered more important for predicting total goals, while predictors reduced to zero contribute less to the model.
+
+Based on the LASSO results, three representative predictors were selected for interpretation: StageFirst round, Half.time.Home.Goals, and Half.time.Away.Goals. StageFirst round has the largest positive coefficient, suggesting that First round matches are associated with higher predicted total goals in this model.
+
+Half.time.Home.Goals and Half.time.Away.Goals also have large positive coefficients. This means that when more goals are scored by halftime, the final total number of goals is expected to be higher. These variables are meaningful because they reflect the scoring pace already observed during the match.
+
+Attendance was not selected by LASSO, and Year has a very small coefficient, suggesting that they provide limited predictive value in this model. Overall, Business Question 2 is answered by showing that tournament stage and half-time scoring variables help predict the total number of goals scored in FIFA World Cup matches.
+.
+<br>
+
+# 6. Business Question 3 - How does the proportion of high-scoring matches differ across FIFA World Cup tournament stages?
+
+### 6.1 Chi-Square Test of Independence
+
+The third business question examines whether the proportion of high-scoring matches differs across FIFA World Cup tournament stages. In this analysis, a high-scoring match is defined as a match with four or more total goals.
+
+This question is meaningful because tournament stages may influence how teams play. For example, group-stage matches may be more open because teams still have multiple chances to qualify, while knockout-stage matches may become more cautious because one loss can eliminate a team. Therefore, comparing the proportion of high-scoring matches across stages can help identify whether some stages are more likely to produce open and goal-heavy matches.
+
+This information can be useful for sports media, broadcasters, and tournament analysts. It can support match previews, audience expectations, and post-match discussion by showing which stages historically tend to produce more high-scoring games.
+
+For this analysis, matches were classified as:
+
+- High-Scoring Match = TotalGoals greater than or equal to 4
+- Not High-Scoring Match = TotalGoals less than 4
+
+A chi-square test of independence was selected because both variables are categorical. The test evaluates whether the proportion of high-scoring and lower-scoring matches is significantly different across tournament stages.
+
+### 6.2 Contingency Table
+
+The following code creates a contingency table summarizing the frequency of high-scoring and lower-scoring matches across tournament stages.
+
+```{r contingency-table}
+stage_table <- table(
+  matches_clean$Stage,
+  matches_clean$HighScoring
+)
+
+stage_table
+```
+
+The contingency table displays the observed frequencies of match scoring categories within each tournament stage. This table provides the foundation for the chi-square hypothesis test.
+
+### 6.3 Chi-Square Test of Independence
+
+The following code performs a chi-square test of independence to determine whether tournament stage and high-scoring match frequency are statistically associated.
+
+```{r chi-square-test}
+chi_result <- chisq.test(stage_table)
+
+chi_result
+```
+
+The chi-square test output includes the chi-square statistic, degrees of freedom, and p-value. These results are used to evaluate whether scoring behavior differs significantly across tournament stages.
+
+### 6.4 Interpretation of Results
+
+The chi-square test evaluates whether tournament stage and high-scoring match frequency are statistically independent.
+
+The null hypothesis states that there is no relationship between tournament stage and the likelihood of high-scoring matches.
+
+The alternative hypothesis states that a relationship exists between the two variables.
+
+If the p-value is less than 0.05, the null hypothesis is rejected.
+
+The following code extracts the p-value from the chi-square test results.
+
+```{r chi-pvalue}
+chi_result$p.value
+```
+
+Based on the results, the p-value indicates whether tournament stage has a statistically significant association with scoring intensity.
+
+If the p-value is below the significance level of 0.05, this suggests that scoring patterns differ across stages of the tournament. If the p-value is greater than 0.05, the results suggest that tournament stage and scoring intensity may be statistically independent.
+
+### 6.5 Visualization of High-Scoring Matches by Stage
+
+The following visualization displays the proportion of high-scoring matches across tournament stages.
+
+```{r stage-visualization, fig.cap="Figure 9. Proportion of high-scoring matches across FIFA World Cup tournament stages."}
+ggplot(matches_clean, aes(x = Stage, fill = HighScoring)) +
+  geom_bar(position = "fill") +
+  coord_flip() +
+  labs(
+    title = "Proportion of High-Scoring Matches by Tournament Stage",
+    x = "Tournament Stage",
+    y = "Proportion"
+  )
+```
+
+The stacked proportional bar chart illustrates how the proportion of high-scoring matches varies across tournament stages.
+
+Certain stages may show a greater tendency toward high-scoring matches, potentially reflecting differences in team strategies, match intensity, or tournament pressure throughout the competition.
+
+### 6.6 Overall Findings
+
+The chi-square test shows a statistically significant relationship between tournament stage and high-scoring match status, with a p-value of 7.713e-06. Since this value is below 0.05, the results suggest that high-scoring match patterns differ across tournament stages.
+
+The proportional bar chart helps explain how they differ. Some stages show a higher proportion of high-scoring matches, such as Preliminary round, Group 6, First round, Final, Match for third place, and Semi-finals. In contrast, stages such as Round of 16, Group F, Group G, Group E, and Quarter-finals show lower proportions of high-scoring matches.
+
+For FIFA, broadcasters, and sports media, this finding is useful because scoring patterns can help shape tournament analysis, media storytelling, and audience expectations. Stages with higher high-scoring proportions may be more useful for highlighting offensive play and match excitement, while lower-scoring stages may reflect more defensive or cautious strategies.
+
+However, this result should be interpreted with caution because some stages have small sample sizes, which may affect the reliability of the chi-square approximation.
+
+<br>
+
+# 7. Discussion
+
+The analyses conducted in this project provide several insights into FIFA World Cup match outcomes and scoring behavior.
+
+First, the multinomial logistic regression model showed that half-time scoring information can help classify final match outcomes as home win, draw, or away win. This finding is useful for sports analysts and broadcasters because it supports in-match and half-time interpretation of match direction.
+
+Second, the Ridge and LASSO regression models were used to predict the total number of goals scored in a match. Ridge regression produced the slightly lower RMSE, so it had the better predictive performance in this analysis. However, LASSO was useful for identifying important predictors. The LASSO results suggest that tournament stage and half-time scoring variables, especially StageFirst round, Half.time.Home.Goals, and Half.time.Away.Goals, help predict total goals.
+
+Third, the chi-square test showed a statistically significant relationship between tournament stage and high-scoring match status, with a p-value below 0.05. This suggests that high-scoring match patterns differ across tournament stages. The proportional bar chart further shows that some stages have higher proportions of high-scoring matches than others, which can help FIFA, broadcasters, and sports media better understand scoring patterns across the tournament.
+
+Overall, the project demonstrates the usefulness of statistical analysis and predictive modeling in sports analytics. The findings show how historical World Cup data can support match-outcome classification, total-goal prediction, and stage-level scoring interpretation.
+
+Several limitations should be acknowledged. The dataset contains historical records from different tournament eras, which may introduce inconsistencies in playing style, tournament structure, and data completeness. In addition, some tournament stages have small sample sizes, so the chi-square result should be interpreted with caution. Future work could include team rankings, player-level statistics, and team-strength indicators to improve predictive accuracy.
+
+<br>
+
+# 8. Conclusion
+
+This project analyzed FIFA World Cup match outcomes and scoring patterns using predictive modeling and hypothesis testing. The analysis addressed three business/research questions connected to sports analytics, broadcasting, tournament analysis, and media reporting.
+
+For Business Question 1, the multinomial logistic regression model showed that half-time and match-context information can help classify final match outcomes as home win, draw, or away win. The model is most useful for in-match or half-time analysis because it uses information that becomes available during the match.
+
+For Business Question 2, Ridge and LASSO regression models were used to predict total goals scored in a match. The revised model avoided using final home and away goals as predictors because those variables directly create TotalGoals. Based on RMSE, Ridge regression performed slightly better. However, LASSO helped identify important predictors, including StageFirst round, Half.time.Home.Goals, and Half.time.Away.Goals.
+
+For Business Question 3, the chi-square test found a statistically significant relationship between tournament stage and high-scoring match status. This suggests that high-scoring patterns differ across tournament stages. For FIFA, broadcasters, and sports media, this finding is useful because it can support tournament storytelling, audience expectations, and stage-level scoring analysis. However, because some stages have small sample sizes, the result should be interpreted carefully.
+
+Overall, the report shows that historical FIFA World Cup data can provide useful insights into match outcomes, scoring behavior, and tournament-stage patterns. The strongest practical value of this analysis is in supporting in-match interpretation, total-goal prediction, and media discussion of scoring trends.
+
+<br>
+
+# References
+
+Fenn, A. (2022). *FIFA World Cup historical data: 1930–2014*. Public sports analytics dataset.
+
+Friedman, J., Hastie, T., & Tibshirani, R. (2010). Regularization paths for generalized linear models via coordinate descent. *Journal of Statistical Software, 33*(1), 1–22.
+
+James, G., Witten, D., Hastie, T., & Tibshirani, R. (2021). *An introduction to statistical learning with applications in R* (2nd ed.). Springer.
+
+Kuhn, M. (2008). Building predictive models in R using the caret package. *Journal of Statistical Software, 28*(5), 1–26.
+
+Tibshirani, R. (1996). Regression shrinkage and selection via the lasso. *Journal of the Royal Statistical Society: Series B (Methodological), 58*(1), 267–288.
