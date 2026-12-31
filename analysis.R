@@ -2,10 +2,10 @@
 # Run source("analysis.R") in base R. Output goes to getwd().
 # Source notes: tables hand-entered. Local dates, 2026. Missing = NA.
 # [1] Boston Research Division p.3 (round-trip ticket sales and total scanned riders)
-# https://www.bostonplans.org/getattachment/68e4e1a4-1ca3-4ee0-8533-4e584ac4bd07
+# https://www.bostonplans.org/getattachment/68e4e1a4-1ca3-4ee0-8533-4e584ac4bd07#page=3
 # [2] MassDOT p.9 (June 17, 8am ticket snapshot)
 # https://www.mass.gov/doc/world-cup-2026-update-presented-to-the-massdot-board-on-june-17-2026/download
-# [3] Massachusetts confirms 14 round trips each match
+# [3] Massachusetts: 14 operated round trips per match. Sales wording: "over 108,940".
 # https://www.mass.gov/news/governor-healey-celebrates-successful-world-cup-operations-across-massachusetts
 # [4] Boston Globe, 20,000 reported cap. June 13 reportedly sold out at 19,900.
 # https://www.bostonglobe.com/2026/07/17/storylab/boston-world-cup-data/
@@ -14,6 +14,8 @@
 # https://www.njtransit.com/press-releases/new-jersey-interagency-transportation-after-action-report-aar-njny-stadium-fifa
 # [6] NYU C2SMART, combined rail area and shuttle bus terminal egress estimates
 # https://c2smart.engineering.nyu.edu/worldcup-metlife/
+# [7] Boston summer events, p.9. Dark green train boardings, visual check only.
+# https://www.bostonplans.org/getattachment/573b2985-73e5-40d0-9d4e-0b1f63faa255#page=9
 bos <- read.csv("boston.csv",na.strings="")
 bos$per_trip <- bos$sold/bos$trips
 bos$benchmark <- bos$sold/20000
@@ -22,8 +24,21 @@ bos$late <- ifelse(bos$lead>0,bos$sold-bos$snapshot,NA)
 nj <- read.csv("nj.csv")
 nyu <- read.csv("camera.csv")
 stopifnot(!anyDuplicated(nj$id),!anyDuplicated(nyu$id),all(nyu$id %in% nj$id),
- !anyDuplicated(bos$date),sum(bos$sold)==108940,sum(bos$trips)==98,
+ !anyDuplicated(bos$date),sum(bos$sold)==108940,nrow(bos)==7,all(bos$trips==14),sum(bos$trips)==98,
  sum(bos$snapshot,na.rm=TRUE)==69888,sum(nj$inbound+nj$outbound)==370358)
+# [1] One seven-match scan count. Do not allocate it to matches or train runs.
+sold_total <- sum(bos$sold)
+scanned_total <- 106373L
+record_gap <- sold_total - scanned_total
+gap_pct <- 100 * record_gap / sold_total
+hi <- which.max(bos$sold)
+lo <- which.min(bos$sold)
+stopifnot(bos$date[hi]=="06/13",bos$date[lo]=="06/29")
+trip_spread <- bos$per_trip[hi] - bos$per_trip[lo]
+sales_ratio <- bos$sold[hi] / bos$sold[lo]
+print(data.frame(sold_total,scanned_total,record_gap,gap_pct=round(gap_pct,2)))
+print(data.frame(high_date=bos$date[hi],low_date=bos$date[lo],
+                 sales_spread=diff(range(bos$sold)),trip_spread,sales_ratio=round(sales_ratio,2)))
 nj <- merge(nj,nyu,by="id",all.x=TRUE)
 nj$delta <- nj$outbound-nj$inbound
 nj$hourly <- nj$outbound*60/nj$mins
@@ -52,8 +67,8 @@ page <- function(i,city,title,sub){
  txt(576,37,paste(i,"/ 2"),9,muted,TRUE,1)
  txt(36,78,title,23,ink,TRUE);txt(36,108,sub,10.5);rule(131)
 }
-page(1,"FOXBOROUGH, MA","Same train schedule, different sales",
- "Boston ran 14 round trips per game. Ticket sales per scheduled round trip ranged from 779 to 1,421.")
+page(1,"FOXBOROUGH, MA","Same trip count, different sales",
+ "Boston ran 14 round trips per game. Ticket sales per round trip ranged from 779 to 1,421.")
 txt(36,152,"DATE     FIXTURE",9,muted,TRUE)
 txt(270,152,"SOLD",9,muted,TRUE,1);txt(347,152,"PER TRIP",9,muted,TRUE,1)
 txt(367,152,"SHARE OF 20,000 REFERENCE",9,muted,TRUE)
@@ -75,13 +90,14 @@ txt(36,527,"What was visible on June 17?",15,ink,TRUE)
 txt(36,552,"At 8 a.m., June 19 had sold 16,113 tickets. June 23 and 26 had sold 11,206 and 11,124. None had")
 txt(36,570,"reached 90%. Another 2,994, 5,055 and 6,674 tickets sold respectively. The different lead times")
 txt(36,588,"(2, 6 and 9 calendar days) prevent a like-for-like booking comparison.")
-txt(36,628,"Next data request",14,sea,TRUE)
-txt(36,652,"Collect inventory, cumulative net sales and scans at the same lead times across games. Record sellouts")
-txt(36,670,"and ticket releases. Compare departures individually before considering any change in service.")
-rule(696)
-txt(36,718,"108,940 tickets sold    /    106,373 scanned riders    /    98 round trips",10,sea,TRUE)
-txt(36,738,"Per-trip sales are averages, not observed loads. No match-level scans were imputed.",9,muted)
-txt(36,755,"Sources [1-4]   City of Boston, MassDOT, Commonwealth of Massachusetts and The Boston Globe. URLs in R.",8.5,muted)
+txt(36,620,"Do boardings follow sales?",14,sea,TRUE)
+txt(36,642,sprintf("Sales on June 13 were %.2fx those on June 29, a difference of %s tickets per round trip on average.",sales_ratio,fmt(trip_spread)))
+txt(36,660,"The city chart suggests about 19.5k vs 10.7k boardings [7]. This visual check supports the same pattern.",9.5)
+txt(36,678,"Check loads and capacity by departure before retiming trains. The daily averages cannot show crowding.",9.5)
+rule(695)
+txt(36,715,sprintf("%s tickets sold less %s scanned riders = %s (%.2f%% of sales)",fmt(sold_total),fmt(scanned_total),fmt(record_gap),gap_pct),10,sea,TRUE)
+txt(36,735,"Seven matches, 98 round trips. The gap between records cannot measure no-shows or seat utilization.",9,muted)
+txt(36,754,"Sources [1-4, 7]   City of Boston, MassDOT, Commonwealth of Massachusetts and The Boston Globe. URLs in R.",8.5,muted)
 page(2,"EAST RUTHERFORD, NJ","How fast did fans leave by NJ TRANSIT?",
  "Outbound counts exceeded inbound counts at all eight matches. Seven matches cleared in 60 minutes.")
 txt(36,152,"MATCH    FIXTURE",9,muted,TRUE)
